@@ -1,0 +1,6 @@
+[workspace]
+members = ["crates/simulation", "crates/ads", "crates/networking", "crates/pocket-soccer"]
+resolver = "2"
+
+[profile.release]
+lto = true
