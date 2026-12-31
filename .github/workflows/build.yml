@@ -1,0 +1,22 @@
+name: build
+on: [push, pull_request]
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
+      - run: cargo test -p simulation
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-soccer-${{ matrix.os }}
+          path: |
+            target/release/pocket-soccer
+            target/release/pocket-soccer.exe

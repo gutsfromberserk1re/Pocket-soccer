@@ -1,0 +1,15 @@
+[package]
+name = "pocket-soccer"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+simulation = { path = "../simulation" }
+networking = { path = "../networking" }
+ads = { path = "../ads" }
+gilrs = "0.11"
+glam = "0.29"
+wgpu = "23"
+winit = "0.30"
+pollster = "0.4"
+bytemuck = "1"
