@@ -27,6 +27,9 @@ fn rgb(r: u8, g: u8, b: u8) -> C {
 fn alpha(c: C, a: f32) -> C { [c[0], c[1], c[2], a] }
 const WHITE: C = [1.0; 4];
 
+/// A menu box in screen space; (x, y) is its centre.
+pub struct Widget { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub color: [u8; 3], pub a: f32, pub text: String, pub size: f32, pub id: Option<usize> }
+
 struct Draw { o: Vec<Vertex>, m: Mat4, aspect: f32 }
 
 impl Draw {
@@ -89,7 +92,7 @@ impl Draw {
         let px = py / self.aspect;
         let left = cx - (s.len() as f32 * 4.0 - 1.0) * px / 2.0;
         for (n, ch) in s.chars().enumerate() {
-            let g = match ch { 'A'..='Z' => L[ch as usize - 65], '0'..='9' => D[ch as usize - 48], ':' => 0o02020, '-' => 0o00700, _ => 0 };
+            let g = match ch { 'A'..='Z' => L[ch as usize - 65], '0'..='9' => D[ch as usize - 48], ':' => 0o02020, '+' => 0o02720, '-' => 0o00700, _ => 0 };
             for bit in 0..15 {
                 if g >> (14 - bit) & 1 == 1 {
                     self.rect(left + (n * 4 + bit % 3) as f32 * px, top - (bit / 3) as f32 * py, px * 1.1, py * 1.05, WHITE);
@@ -152,7 +155,7 @@ fn pitch(d: &mut Draw) {
     }
 }
 
-fn hud(d: &mut Draw, w: &World, scroll: f32, power: f32, tag: &str) {
+fn hud(d: &mut Draw, w: &World, scroll: f32, power: f32, tags: &[String; 2]) {
     if power > 0.0 {
         d.rect(-0.2, -0.5, 0.4, 0.04, rgb(20, 20, 30));
         d.rect(-0.195, -0.508, 0.39 * power, 0.024, rgb(255, 190, 0));
@@ -174,18 +177,18 @@ fn hud(d: &mut Draw, w: &World, scroll: f32, power: f32, tag: &str) {
     d.poly([[-0.922, 0.905], [-0.897, 0.877], [-0.897, 0.877], [-0.922, 0.85]], rgb(215, 30, 35));
     d.rect(-0.49, 0.92, 0.04, 0.085, rgb(110, 195, 245));
     d.poly([[-0.458, 0.905], [-0.483, 0.877], [-0.483, 0.877], [-0.458, 0.85]], rgb(25, 70, 150));
-    d.text(tag, -0.823, 0.91, 0.013);
+    d.text(&tags[0], -0.823, 0.91, 0.013);
     d.text(&format!("{} - {}", w.score[0], w.score[1]), -0.69, 0.91, 0.013);
-    d.text("CPU", -0.556, 0.91, 0.013);
+    d.text(&tags[1], -0.556, 0.91, 0.013);
     let t = w.clock();
     d.panel(-0.405, 0.935, 0.195, 0.115, navy);
     d.text(&format!("{:02}:{:02}", t / 60, t % 60), -0.308, 0.912, 0.014);
     let (px, py, _) = BUTTONS[4];
     d.panel(px - 0.038, py + 0.065, 0.076, 0.13, navy);
     for dx in [-0.018, 0.006] { d.rect(px + dx, py + 0.035, 0.012, 0.07, WHITE); }
-    if !w.message.is_empty() { d.rect(-0.25, 0.62, 0.5, 0.1, alpha(navy, 0.8)); d.text(w.message, 0.0, 0.595, 0.011); }
+    if !w.message.is_empty() { d.rect(-0.25, 0.62, 0.5, 0.1, alpha(navy, 0.8)); d.text(&w.message, 0.0, 0.595, 0.011); }
     // Translucent touch controls.
-    let defending = w.owner.is_some_and(|o| w.players[o].team != 0);
+    let defending = w.owner.is_some_and(|o| w.players[o].team != w.view);
     for (i, (x, y, r)) in BUTTONS.iter().take(4).enumerate() {
         d.disc(*x, *y, 0.0, *r, alpha(rgb(40, 60, 40), 0.45));
         d.disc(*x, *y, r * 0.92, *r, alpha(WHITE, 0.45));
@@ -210,7 +213,7 @@ fn hud(d: &mut Draw, w: &World, scroll: f32, power: f32, tag: &str) {
     d.disc(x, y, 0.0, 0.009, WHITE);
 }
 
-fn scene(w: &World, aspect: f32, menu: &[String], night: bool, power: f32, tag: &str) -> Vec<Vertex> {
+fn scene(w: &World, aspect: f32, ui: &[Widget], in_match: bool, night: bool, power: f32, tags: &[String; 2]) -> Vec<Vertex> {
     let focus = vec3(w.ball.x.clamp(-32.0, 32.0), 0.0, w.ball.z.clamp(-15.5, 10.0));
     let m = Mat4::perspective_rh(24f32.to_radians(), aspect, 1.0, 400.0) * Mat4::look_at_rh(focus + vec3(0.0, 37.0, 64.0), focus, Vec3::Y);
     let mut d = Draw { o: Vec::new(), m, aspect };
@@ -232,7 +235,7 @@ fn scene(w: &World, aspect: f32, menu: &[String], night: bool, power: f32, tag: 
             else { ([11, 7][p.team], true) };
         let bob = if p.moving { (p.anim * 5.0).sin().abs() * 0.12 } else { 0.0 };
         d.sprite(id, at + vec3(0.0, bob, 0.0), (p.face.x < -0.05) != left);
-        if i == w.active {
+        if i == w.active[w.view] {
             let c = d.m * at.extend(1.0);
             let (x, y) = (c.x / c.w, c.y / c.w + 0.29);
             d.poly([[x - 0.024, y + 0.072], [x + 0.024, y + 0.072], [x, y], [x, y]], WHITE);
@@ -244,11 +247,10 @@ fn scene(w: &World, aspect: f32, menu: &[String], night: bool, power: f32, tag: 
     if night {
         for v in &mut d.o { v[6] *= 0.6; v[7] *= 0.7; v[8] *= 0.9; }
     }
-    if menu.is_empty() {
-        hud(&mut d, w, focus.x * 0.045, power, tag);
-    } else {
-        d.rect(-0.45, 0.65, 0.9, 0.2 + menu.len() as f32 * 0.15, alpha(rgb(15, 20, 40), 0.85));
-        for (i, s) in menu.iter().enumerate() { d.text(s, 0.0, 0.55 - i as f32 * 0.16, 0.017); }
+    if in_match { hud(&mut d, w, focus.x * 0.045, power, tags); }
+    for u in ui {
+        d.rect(u.x - u.w / 2.0, u.y + u.h / 2.0, u.w, u.h, alpha(rgb(u.color[0], u.color[1], u.color[2]), u.a));
+        d.text(&u.text, u.x, u.y + u.size * 2.5, u.size);
     }
     d.o
 }
@@ -326,13 +328,13 @@ impl Renderer {
         self.depth = depth_view(&self.device, &self.config);
     }
 
-    pub fn draw(&mut self, world: &World, menu: &[String], night: bool, power: f32, tag: &str) {
+    pub fn draw(&mut self, world: &World, ui: &[Widget], in_match: bool, night: bool, power: f32, tags: &[String; 2]) {
         let Ok(frame) = self.surface.get_current_texture() else {
             self.surface.configure(&self.device, &self.config);
             return;
         };
         let view = frame.texture.create_view(&Default::default());
-        let verts = scene(world, self.config.width as f32 / self.config.height as f32, menu, night, power, tag);
+        let verts = scene(world, self.config.width as f32 / self.config.height as f32, ui, in_match, night, power, tags);
         let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None, contents: bytemuck::cast_slice(&verts), usage: wgpu::BufferUsages::VERTEX,
         });

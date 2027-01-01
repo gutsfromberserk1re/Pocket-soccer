@@ -13,3 +13,27 @@ wgpu = "23"
 winit = "0.30"
 pollster = "0.4"
 bytemuck = "1"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", features = ["android-native-activity"] }
+
+[package.metadata.android]
+package = "com.pocketsoccer.game"
+build_targets = ["aarch64-linux-android"]
+apk_name = "PocketSoccer"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "Pocket Soccer"
+
+[package.metadata.android.application.activity]
+orientation = "sensorLandscape"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"

@@ -8,26 +8,31 @@ pub const DT: f32 = 1.0 / 60.0;
 /// Real seconds for a whole 90-minute match.
 pub const MATCH_SECONDS: f32 = 300.0;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize, Default)]
 pub struct Input { pub dir: Vec2, pub sprint: bool, pub pass: bool, pub shoot: bool, pub switch: bool, pub tackle: bool, pub through: bool, pub long: bool, pub press: bool, pub power: f32, pub curl: f32 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Player { pub pos: Vec2, pub home: Vec2, pub face: Vec2, pub team: usize, pub yellows: u8, pub off: bool, pub cooldown: f32, pub anim: f32, pub moving: bool, pub kick_t: f32, pub slide_t: f32 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Restart { spot: Vec2, taker: usize, wait: f32, penalty: bool }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct World {
     pub players: Vec<Player>,
     pub ball: Vec3,
     pub vel: Vec3,
     spin: f32,
     pub owner: Option<usize>,
-    pub active: usize,
+    pub active: [usize; 2],
+    pub human: [bool; 2],
+    pub view: usize,
+    pub knockout: bool,
     pub score: [u32; 2],
     pub time: f32,
     pub second_half: bool,
     pub over: bool,
-    pub message: &'static str,
+    pub message: String,
     pub difficulty: usize,
     message_left: f32,
     restart: Option<Restart>,
@@ -47,8 +52,8 @@ impl World {
                 players.push(Player { pos: home, home, face: vec2(side, 0.0), team, yellows: 0, off: false, cooldown: 0.0, anim: 0.0, moving: false, kick_t: 0.0, slide_t: 0.0 });
             }
         }
-        Self { players, ball: Vec3::new(0.0, 0.22, 0.0), vel: Vec3::ZERO, spin: 0.0, owner: None, active: 9, score: [0; 2], time: 0.0,
-            second_half: false, over: false, message: "KICK OFF", difficulty, message_left: 2.0, restart: None, last_touch: 0, offside: 0 }
+        Self { players, ball: Vec3::new(0.0, 0.22, 0.0), vel: Vec3::ZERO, spin: 0.0, owner: None, active: [9, 20], human: [true, false], view: 0, knockout: false, score: [0; 2], time: 0.0,
+            second_half: false, over: false, message: "KICK OFF".into(), difficulty, message_left: 2.0, restart: None, last_touch: 0, offside: 0 }
     }
 
     /// Match clock in football seconds (0 to 5400).
@@ -60,7 +65,7 @@ impl World {
     }
 
     fn say(&mut self, message: &'static str) {
-        self.message = message;
+        self.message = message.into();
         self.message_left = 2.0;
     }
 
@@ -90,7 +95,7 @@ impl World {
         self.offside = 0;
         self.vel = Vec3::ZERO;
         self.ball = Vec3::new(spot.x, 0.22, spot.y);
-        if team == 0 { self.active = taker; }
+        self.active[team] = taker;
         self.say(label);
     }
 
@@ -128,7 +133,7 @@ impl World {
             let d = self.players[j].pos - from;
             self.offside = self.offside_mask(i);
             self.kick(i, d.normalize_or_zero(), (d.length() * 0.9 + 6.0).min(28.0), 0.5);
-            if team == 0 { self.active = j; }
+            self.active[team] = j;
         }
     }
 
@@ -150,20 +155,20 @@ impl World {
         self.offside = self.offside_mask(i);
         if lofted { self.kick(i, d.normalize_or_zero(), (d.length() / 1.6).min(30.0), 8.0); }
         else { self.kick(i, d.normalize_or_zero(), (d.length() * 0.9 + 7.0).min(30.0), 0.3); }
-        if team == 0 { self.active = j; }
+        self.active[team] = j;
     }
 
-    fn slide(&mut self) {
-        let p = &mut self.players[self.active];
+    fn slide(&mut self, t: usize) {
+        let p = &mut self.players[self.active[t]];
         if p.slide_t <= 0.0 && p.cooldown <= 0.0 { p.slide_t = 0.55; }
     }
 
-    fn tackle(&mut self) {
+    fn tackle(&mut self, t: usize) {
         let Some(o) = self.owner else { return };
-        let a = self.active;
+        let a = self.active[t];
         let (victim, face) = (self.players[o].pos, self.players[o].face);
         let from = self.players[a].pos - victim;
-        if self.players[o].team == 0 || self.players[a].cooldown > 0.0 || from.length() > 2.2 { return; }
+        if self.players[o].team == t || self.players[a].cooldown > 0.0 || from.length() > 2.2 { return; }
         self.players[a].cooldown = 0.8;
         if from.normalize_or_zero().dot(face) > -0.5 {
             self.players[o].cooldown = 0.8;
@@ -177,14 +182,14 @@ impl World {
             self.players[a].off = true;
             self.players[a].pos = vec2(0.0, -HALF_W - 6.0);
         }
-        let attack = self.side(1);
+        let attack = self.side(1 - t);
         let in_box = victim.x * attack > HALF_L - 16.5 && victim.y.abs() < 20.16;
         let spot = if in_box { vec2(attack * (HALF_L - 11.0), 0.0) } else { victim };
         let label = if red { "RED CARD" } else if in_box { "PENALTY" } else { "FOUL YELLOW CARD" };
-        self.set_piece(1, spot, label, in_box, false);
+        self.set_piece(1 - t, spot, label, in_box, false);
     }
 
-    fn run_restart(&mut self, r: Restart, input: Input) {
+    fn run_restart(&mut self, r: Restart, inputs: [Input; 2]) {
         let team = self.players[r.taker].team;
         self.players[r.taker].pos = r.spot;
         for p in &mut self.players {
@@ -194,7 +199,8 @@ impl World {
             }
         }
         let wait = r.wait - DT;
-        let human = team == 0;
+        let input = inputs[team];
+        let human = self.human[team];
         if wait > 0.0 || (human && !input.pass && !input.shoot && !input.long && !input.through) {
             self.restart = Some(Restart { wait, ..r });
             return;
@@ -211,14 +217,16 @@ impl World {
         }
     }
 
-    pub fn step(&mut self, input: Input) {
+    pub fn step(&mut self, input: Input) { self.step_both([input, Input::default()]); }
+
+    pub fn step_both(&mut self, inputs: [Input; 2]) {
         if self.over { return; }
         self.time += DT;
         self.message_left -= DT;
-        if self.message_left <= 0.0 { self.message = ""; }
-        if self.time >= MATCH_SECONDS {
+        if self.message_left <= 0.0 { self.message.clear(); }
+        if self.time >= MATCH_SECONDS && !(self.knockout && self.score[0] == self.score[1]) {
             self.over = true;
-            self.message = "FULL TIME";
+            self.message = "FULL TIME".into();
             return;
         }
         if !self.second_half && self.time >= MATCH_SECONDS / 2.0 {
@@ -231,21 +239,25 @@ impl World {
             self.say("HALF TIME");
         }
         if let Some(r) = self.restart {
-            self.run_restart(r, input);
+            self.run_restart(r, inputs);
             return;
         }
 
         let ball = vec2(self.ball.x, self.ball.z);
-        if input.switch { self.active = self.nearest(0, ball, Some(self.active)); }
-        if self.players[self.active].off { self.active = self.nearest(0, ball, None); }
+        for t in 0..2 {
+            if inputs[t].switch { self.active[t] = self.nearest(t, ball, Some(self.active[t])); }
+            if self.players[self.active[t]].off { self.active[t] = self.nearest(t, ball, None); }
+        }
         let chasers = [self.nearest(0, ball, None), self.nearest(1, ball, None)];
         let rival = [4.6, 5.2, 5.8][self.difficulty];
 
         for i in 0..22 {
             let p = &self.players[i];
             if p.off { continue; }
-            let (dir, speed) = if i == self.active {
-                let chase = input.press && self.owner.is_some_and(|o| self.players[o].team != 0);
+            let team = p.team;
+            let (dir, speed) = if self.human[team] && i == self.active[team] {
+                let input = inputs[team];
+                let chase = input.press && self.owner.is_some_and(|o| self.players[o].team != team);
                 let dir = if p.slide_t > 0.0 { p.face } else if chase { (ball - p.pos).normalize_or_zero() } else { input.dir.normalize_or_zero() };
                 (dir, if p.slide_t > 0.0 { 10.0 * p.slide_t / 0.55 } else if input.sprint { 8.5 } else { 6.0 })
             } else {
@@ -272,13 +284,16 @@ impl World {
             p.cooldown = (p.cooldown - DT).max(0.0);
         }
 
-        let has_ball = self.owner == Some(self.active);
-        if input.long && !has_ball && self.owner.map_or(true, |o| self.players[o].team != 0) { self.slide(); }
-        if input.tackle || self.players[self.active].slide_t > 0.0 { self.tackle(); }
-        let a = &self.players[self.active];
-        if a.slide_t > 0.0 && self.owner.is_none() && self.ball.y < 0.8 && a.pos.distance(ball) < 1.5 {
-            let face = a.face;
-            self.kick(self.active, face, 14.0, 1.0);
+        for t in 0..2 {
+            if !self.human[t] { continue; }
+            let (input, i) = (inputs[t], self.active[t]);
+            if input.long && self.owner.map_or(true, |o| self.players[o].team != t) { self.slide(t); }
+            if input.tackle || self.players[i].slide_t > 0.0 { self.tackle(t); }
+            let a = &self.players[i];
+            if a.slide_t > 0.0 && self.owner.is_none() && self.ball.y < 0.8 && a.pos.distance(ball) < 1.5 {
+                let face = a.face;
+                self.kick(i, face, 14.0, 1.0);
+            }
         }
         if self.restart.is_some() { return; }
 
@@ -300,7 +315,7 @@ impl World {
             self.offside = 0;
             self.owner = Some(i);
             self.last_touch = self.players[i].team;
-            if self.players[i].team == 0 { self.active = i; }
+            self.active[self.players[i].team] = i;
         }
 
         if let Some(o) = self.owner {
@@ -309,7 +324,8 @@ impl World {
             self.ball = Vec3::new(at.x, 0.22, at.y);
             self.vel = Vec3::ZERO;
             let goal = vec2(HALF_L * self.side(team), 0.0);
-            if o == self.active {
+            let input = inputs[team];
+            if self.human[team] && o == self.active[team] {
                 if input.shoot {
                     let target = vec2(HALF_L * self.side(team), input.dir.y * 3.2);
                     // Curl: start wide of the target and bend back. +1 bends towards screen top.
@@ -388,9 +404,9 @@ mod tests {
         w.step(Input { dir: vec2(0.0, 1.0), ..Default::default() });
         assert!(w.players[9].pos.y > start.y);
         w.step(Input { long: true, ..Default::default() });
-        assert!(w.players[w.active].slide_t > 0.0);
-        let before = w.active;
+        assert!(w.players[w.active[0]].slide_t > 0.0);
+        let before = w.active[0];
         w.step(Input { switch: true, ..Default::default() });
-        assert_ne!(w.active, before);
+        assert_ne!(w.active[0], before);
     }
 }

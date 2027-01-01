@@ -11,3 +11,10 @@ P pause (Start), Esc menu (Select). Linux builds need libudev-dev.
 On screen: PASS (tap pass, swipe up through ball, swipe sideways long ball), SHOOT (hold for power,
 swipe on release to curl), SPRINT. Defending: PRESS (hold; tap switches), TACKLE (swipe slides).
 Keyboard curl: hold Z (R2) while releasing A. Menu 4 changes your username.
+
+LAN: Multiplayer and Tournament find other players on the same network (allow UDP 47777-47784
+through the firewall). The inviting player hosts, so the tournament ends if the host leaves.
+Elo (start 1000, K=32) changes only for matches against people.
+
+Android: push to GitHub, then download the `pocket-soccer-android` artifact from the Actions run.
+It is a debug-signed APK for 64-bit ARM phones (Android 8+). iOS is not set up.

@@ -20,3 +20,21 @@ jobs:
           path: |
             target/release/pocket-soccer
             target/release/pocket-soccer.exe
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - run: cargo install cargo-apk
+      - name: Build APK (debug signed)
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          cargo apk build -p pocket-soccer --lib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-soccer-android
+          path: target/debug/apk/PocketSoccer.apk
+          if-no-files-found: error
