@@ -262,15 +262,6 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
     atlas: wgpu::BindGroup,
-    depth: wgpu::TextureView,
-}
-
-fn depth_view(device: &wgpu::Device, c: &wgpu::SurfaceConfiguration) -> wgpu::TextureView {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: None, size: wgpu::Extent3d { width: c.width, height: c.height, depth_or_array_layers: 1 },
-        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
-    }).create_view(&Default::default())
 }
 
 impl Renderer {
@@ -285,7 +276,9 @@ impl Renderer {
         let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()), ..Default::default()
         }, None).await.expect("device");
-        let config = surface.get_default_config(&adapter, size.width.max(1), size.height.max(1)).expect("surface config");
+        let mut config = surface.get_default_config(&adapter, size.width.max(1), size.height.max(1)).expect("surface config");
+        if let Some(format) = surface.get_capabilities(&adapter).formats.into_iter().find(|f| f.is_srgb()) { config.format = format; }
+        crate::crash::log(&format!("surface: {}x{} {:?}", config.width, config.height, config.format));
         surface.configure(&device, &config);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -302,8 +295,7 @@ impl Renderer {
                 targets: &[Some(wgpu::ColorTargetState { format: config.format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
             }),
             primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState { format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::LessEqual, stencil: Default::default(), bias: Default::default() }),
+            depth_stencil: None,
             multisample: Default::default(), multiview: None, cache: None,
         });
         let texture = device.create_texture_with_data(&queue, &wgpu::TextureDescriptor {
@@ -318,8 +310,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&device.create_sampler(&Default::default())) },
             ],
         });
-        let depth = depth_view(&device, &config);
-        Self { surface, device, queue, config, pipeline, atlas, depth }
+        Self { surface, device, queue, config, pipeline, atlas }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -327,7 +318,6 @@ impl Renderer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        self.depth = depth_view(&self.device, &self.config);
     }
 
     pub fn draw(&mut self, world: &World, ui: &[Widget], in_match: bool, night: bool, power: f32, tags: &[String; 2]) {
@@ -347,11 +337,7 @@ impl Renderer {
                     view: &view, resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                 })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
+                depth_stencil_attachment: None,
                 ..Default::default()
             });
             pass.set_pipeline(&self.pipeline);
