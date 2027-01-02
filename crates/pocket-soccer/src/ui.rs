@@ -109,6 +109,19 @@ impl App {
             }
         }
         self.settle();
+        // A guest cannot continue once the host has gone.
+        if self.host_id != 0 && self.net.as_ref().is_some_and(|n| !n.peers.contains_key(&self.host_id)) {
+            self.leave();
+            self.notice = "HOST LEFT THE GAME".into();
+        }
+    }
+
+    pub fn finish_name(&mut self) {
+        if self.name.trim().is_empty() { self.name = random_name(); }
+        let _ = std::fs::write(name_file(), &self.name);
+        self.editing = false;
+        self.selected = 0;
+        keyboard(false);
     }
 
     /// Rate finished ties against humans once, and move from the match to the bracket.
@@ -158,13 +171,16 @@ impl App {
         };
         let title = |v: &mut Vec<Widget>, text: &str| v.push(boxed(0.0, 0.85 + slide(0) * 0.3, 2.0, 0.18, DARK, text, 0.018));
         if self.editing {
+            // Kept in the top half so the phone keyboard does not cover it.
             title(&mut v, "YOUR NAME");
-            v.push(boxed(0.0, 0.1, 0.8, 0.2, BLUE, format!("{}-", self.name), 0.02));
-            v.push(boxed(0.0, -0.2, 0.8, 0.12, DARK, "TYPE THEN PRESS ENTER", 0.01));
+            v.push(boxed(0.0, 0.55, 0.9, 0.18, BLUE, format!("{}-", self.name), 0.02));
+            button(&mut v, 20, boxed(-0.25, 0.28, 0.4, 0.15, GREEN, "DONE", 0.014));
+            button(&mut v, 21, boxed(0.25, 0.28, 0.4, 0.15, DARK, "RANDOM", 0.014));
             return v;
         }
         match self.screen {
             Screen::Menu => {
+                if !self.notice.is_empty() { v.push(boxed(-0.5, -0.27, 0.7, 0.09, DARK, self.notice.clone(), 0.009)); }
                 v.push(boxed(-0.5 - slide(0), 0.55, 0.85, 0.28, DARK, "POCKET SOCCER", 0.022));
                 v.push(boxed(-0.5 - slide(1), 0.1, 0.7, 0.14, BLUE, self.name.clone(), 0.018));
                 v.push(boxed(-0.5 - slide(2), -0.07, 0.7, 0.12, DARK, format!("ELO {}", self.elo), 0.014));
@@ -236,10 +252,14 @@ impl App {
             }
             Screen::Paused => {
                 title(&mut v, "PAUSED");
-                v.push(boxed(0.0, 0.0, 1.2, 0.2, DARK, "P RESUME - ESC LEAVE", 0.012));
+                button(&mut v, 12, boxed(0.0, 0.15, 0.7, 0.18, GREEN, "RESUME", 0.016));
+                button(&mut v, 9, boxed(0.0, -0.1, 0.7, 0.18, RED, "LEAVE MATCH", 0.016));
             }
             Screen::Playing => {
-                if self.world.as_ref().is_some_and(|w| w.over) { v.push(boxed(0.0, 0.2, 1.2, 0.2, DARK, "FULL TIME - ESC FOR MENU", 0.012)); }
+                if self.world.as_ref().is_some_and(|w| w.over) && self.host.is_none() && self.host_id == 0 {
+                    v.push(boxed(0.0, 0.25, 1.0, 0.2, DARK, "FULL TIME", 0.018));
+                    button(&mut v, 9, boxed(0.0, 0.0, 0.6, 0.16, BLUE, "MAIN MENU", 0.014));
+                }
             }
         }
         if let (Some((id, tournament)), Some(n)) = (self.invite, &self.net) {
@@ -290,10 +310,10 @@ impl App {
             (Screen::Menu, 1) => self.go(Screen::Quick),
             (Screen::Menu, 2 | 3) => { self.tournament = id == 3; self.notice.clear(); self.invited.clear(); self.go(Screen::Lobby); }
             (Screen::Menu, 4) => self.difficulty = (self.difficulty + 1) % 3,
-            (Screen::Menu, 5) => if cfg!(target_os = "android") {
-                self.name = random_name();
-                let _ = std::fs::write(name_file(), &self.name);
-            } else { self.editing = true },
+            (Screen::Menu, 5) => { self.editing = true; keyboard(true); }
+            (_, 20) => self.finish_name(),
+            (_, 21) => self.name = random_name(),
+            (Screen::Paused, 12) => self.screen = Screen::Playing,
             (Screen::Menu, 6) => el.exit(),
             (Screen::Lobby, 8) => self.start_host(),
             (Screen::Lobby, 100..) => {

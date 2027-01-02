@@ -4,13 +4,16 @@ use ads::{AdProvider, AdSlot, NoAds};
 use gilrs::{Axis, Button, EventType, Gilrs};
 use glam::vec2;
 mod ui;
+pub mod crash;
+#[cfg(target_os = "android")]
+mod android;
 use networking::{elo_change, Host, Msg, Net, Seat, Board};
 use std::collections::HashMap;
 use renderer::{Renderer, BUTTONS};
 use simulation::{Input, World, DT};
 use std::{collections::HashSet, sync::Arc, time::{Instant, SystemTime, UNIX_EPOCH}};
 use winit::{application::ApplicationHandler, event::{ElementState, TouchPhase, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop}, keyboard::{KeyCode, PhysicalKey},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop}, keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
     window::{Window, WindowId}};
 
 #[derive(Default, PartialEq)]
@@ -60,6 +63,11 @@ fn name_file() -> std::path::PathBuf {
     DATA.get().cloned().unwrap_or_default().join("username.txt")
 }
 
+fn keyboard(_show: bool) {
+    #[cfg(target_os = "android")]
+    android::keyboard(_show);
+}
+
 fn random_name() -> String {
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos() as usize / 100;
     let first = ["SWIFT", "IRON", "NOVA", "RAPID", "BOLD", "LUCKY", "TURBO", "ROYAL"];
@@ -89,6 +97,7 @@ impl App {
             return;
         }
         let (cx, cy) = self.cursor;
+        if self.world_over() { if self.hovered().is_some() { self.leave(); } return; }
         self.held = BUTTONS.iter().position(|&(x, y, r)| ((cx - x) * aspect).hypot(cy - y) < r);
         self.swipe_from = (self.cursor, Instant::now());
         match self.held {
@@ -186,7 +195,6 @@ impl App {
         let is_stick = self.stick_touch.is_some_and(|(id, _)| id == t.id);
         match t.phase {
             TouchPhase::Started if self.screen == Screen::Playing && self.world_over() => self.leave(),
-            TouchPhase::Started if self.screen == Screen::Paused => self.screen = Screen::Playing,
             TouchPhase::Started if self.screen == Screen::Playing && on_stick => self.stick_touch = Some((t.id, pos)),
             TouchPhase::Started if self.action_touch.is_none() => {
                 self.action_touch = Some(t.id);
@@ -222,7 +230,9 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.window.is_some() { return; }
         let window = Arc::new(el.create_window(Window::default_attributes().with_title("Pocket Soccer").with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0))).expect("window"));
+        crash::log("window created, starting graphics");
         self.renderer = Some(pollster::block_on(Renderer::new(window.clone())));
+        crash::log("graphics ready");
         self.window = Some(window);
     }
 
@@ -243,20 +253,34 @@ impl ApplicationHandler for App {
                 if state == ElementState::Pressed { self.touch_down(el); } else { self.touch_up(el); }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                let PhysicalKey::Code(code) = event.physical_key else { return };
                 let down = event.state == ElementState::Pressed;
+                // Android's Back button acts as Esc.
+                let back = event.logical_key == Key::Named(NamedKey::BrowserBack);
+                let code = match event.physical_key {
+                    _ if back => KeyCode::Escape,
+                    PhysicalKey::Code(code) => code,
+                    _ if self.editing => KeyCode::F35,
+                    _ => return,
+                };
                 if self.editing {
                     if !down { return; }
                     match code {
-                        KeyCode::Enter | KeyCode::Escape => {
-                            if self.name.trim().is_empty() { self.name = random_name(); }
-                            let _ = std::fs::write(name_file(), &self.name);
-                            self.editing = false;
-                        }
+                        KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape => self.finish_name(),
                         KeyCode::Backspace => { self.name.pop(); }
-                        _ => for c in event.text.iter().flat_map(|t| t.chars()) {
-                            if (c.is_ascii_alphanumeric() || c == ' ') && self.name.len() < 12 { self.name.push(c.to_ascii_uppercase()); }
-                        },
+                        _ => {
+                            // Some soft keyboards send only key codes, with no text.
+                            let typed = event.text.map(|t| t.to_string()).unwrap_or_else(|| {
+                                let key = format!("{code:?}");
+                                match key.strip_prefix("Key").or_else(|| key.strip_prefix("Digit")) {
+                                    Some(c) => c.to_string(),
+                                    None if code == KeyCode::Space => " ".to_string(),
+                                    None => String::new(),
+                                }
+                            });
+                            for c in typed.chars() {
+                                if (c.is_ascii_alphanumeric() || c == ' ') && self.name.len() < 12 { self.name.push(c.to_ascii_uppercase()); }
+                            }
+                        }
                     }
                 } else if !event.repeat { self.key(code, down, el); }
             }
@@ -303,6 +327,7 @@ impl ApplicationHandler for App {
 /// Shared by the desktop and Android entry points. Saves go into `data`.
 pub fn run(el: EventLoop<()>, data: std::path::PathBuf) {
     let _ = DATA.set(data);
+    crash::log("event loop ready");
     el.set_control_flow(ControlFlow::Poll);
     let name = std::fs::read_to_string(name_file()).ok().filter(|n| !n.trim().is_empty()).unwrap_or_else(random_name);
     let _ = std::fs::write(name_file(), &name);
@@ -315,6 +340,9 @@ pub fn run(el: EventLoop<()>, data: std::path::PathBuf) {
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
     let data = app.internal_data_path().unwrap_or_default();
+    // External storage can be read over USB; internal storage cannot.
+    crash::start(&app.external_data_path().unwrap_or_else(|| data.clone()));
+    android::init(app.vm_as_ptr().cast(), app.activity_as_ptr().cast());
     let el = EventLoop::builder().with_android_app(app).build().expect("event loop");
     run(el, data);
 }

@@ -18,3 +18,7 @@ Elo (start 1000, K=32) changes only for matches against people.
 
 Android: push to GitHub, then download the `pocket-soccer-android` artifact from the Actions run.
 It is a debug-signed APK for 64-bit ARM phones (Android 8+). iOS is not set up.
+
+If the game will not open, send `pocket-soccer-log.txt` (and `.old.txt`):
+desktop: next to the program, or in the temp folder if that is read-only.
+Android: Android/data/com.pocketsoccer.game/files/ (easiest to reach over USB).

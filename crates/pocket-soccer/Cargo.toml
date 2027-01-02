@@ -19,6 +19,7 @@ crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30", features = ["android-native-activity"] }
+jni = "0.21"
 
 [package.metadata.android]
 package = "com.pocketsoccer.game"
@@ -37,3 +38,6 @@ orientation = "sensorLandscape"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.CHANGE_WIFI_MULTICAST_STATE"

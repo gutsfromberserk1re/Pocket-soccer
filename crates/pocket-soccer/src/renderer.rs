@@ -197,7 +197,7 @@ fn hud(d: &mut Draw, w: &World, scroll: f32, power: f32, tags: &[String; 2]) {
     }
     // Radar.
     let line = alpha(WHITE, 0.7);
-    d.rect(-0.165, -0.585, 0.33, 0.335, alpha(rgb(30, 55, 30), 0.7));
+    d.rect(-0.165, -0.585, 0.33, 0.335, alpha(rgb(30, 55, 30), 0.35));
     for (x, y, wd, ht) in [(-0.165, -0.585, 0.33, 0.006), (-0.165, -0.914, 0.33, 0.006), (-0.165, -0.585, 0.004, 0.335), (0.161, -0.585, 0.004, 0.335),
         (-0.002, -0.585, 0.004, 0.335), (-0.165, -0.66, 0.052, 0.006), (-0.165, -0.84, 0.052, 0.006), (-0.116, -0.66, 0.003, 0.186),
         (0.113, -0.66, 0.052, 0.006), (0.113, -0.84, 0.052, 0.006), (0.113, -0.66, 0.003, 0.186)] {
@@ -280,8 +280,10 @@ impl Renderer {
         let surface = instance.create_surface(window).expect("surface");
         let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() })
             .await.expect("no compatible GPU");
+        let info = adapter.get_info();
+        crate::crash::log(&format!("gpu: {} ({:?}) {}", info.name, info.backend, info.driver_info));
         let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
-            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()), ..Default::default()
+            required_limits: wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()), ..Default::default()
         }, None).await.expect("device");
         let config = surface.get_default_config(&adapter, size.width.max(1), size.height.max(1)).expect("surface config");
         surface.configure(&device, &config);
